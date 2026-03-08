@@ -1,0 +1,389 @@
+import React, { useState, useEffect } from 'react';
+import { initializeApp } from 'firebase/app';
+import { 
+  getAuth, 
+  signInWithCustomToken, 
+  signInAnonymously, 
+  onAuthStateChanged 
+} from 'firebase/auth';
+import { 
+  getFirestore, 
+  collection, 
+  doc, 
+  setDoc, 
+  onSnapshot, 
+  deleteDoc, 
+  query 
+} from 'firebase/firestore';
+import { 
+  UserPlus, 
+  Dice5, 
+  Save, 
+  Trash2, 
+  RefreshCw, 
+  Shield, 
+  Swords, 
+  BookOpen, 
+  Copy,
+  CheckCircle2,
+  Cloud,
+  Languages,
+  ChevronDown,
+  ExternalLink
+} from 'lucide-react';
+
+// --- Configurações de Localização ---
+const TRANSLATIONS = {
+  "PT-PT": {
+    sync: "Nuvem Ativa",
+    connecting: "A ligar...",
+    newRandom: "Novo NPC",
+    saveNpc: "Guardar",
+    saved: "Sucesso!",
+    charSheet: "Ficha de NPC",
+    name: "Nome do Personagem",
+    race: "Raça",
+    class: "Classe",
+    alignment: "Tendência",
+    notes: "Notas e Lore",
+    placeholderNotes: "Escreve aqui a história do teu NPC...",
+    diceRoll: "Lançador de Dados",
+    cloudLib: "A tua Biblioteca",
+    waiting: "Sem NPCs guardados.",
+    footer: "Ferramenta de suporte para Mestres de Jogo."
+  },
+  "PT-BR": {
+    sync: "Nuvem Ativa",
+    connecting: "Conectando...",
+    newRandom: "Novo NPC",
+    saveNpc: "Salvar",
+    saved: "Sucesso!",
+    charSheet: "Ficha de NPC",
+    name: "Nome do Personagem",
+    race: "Raça",
+    class: "Classe",
+    alignment: "Alinhamento",
+    notes: "Notas e Lore",
+    placeholderNotes: "Escreva aqui a história do seu NPC...",
+    diceRoll: "Rolagem de Dados",
+    cloudLib: "Sua Biblioteca",
+    waiting: "Sem NPCs salvos.",
+    footer: "Ferramenta de suporte para Mestres de RPG."
+  },
+  "EN": {
+    sync: "Cloud Sync On",
+    connecting: "Connecting...",
+    newRandom: "New NPC",
+    saveNpc: "Save",
+    saved: "Success!",
+    charSheet: "NPC Character Sheet",
+    name: "Character Name",
+    race: "Race",
+    class: "Class",
+    alignment: "Alignment",
+    notes: "Notes & Lore",
+    placeholderNotes: "Write your NPC's background here...",
+    diceRoll: "Dice Roller",
+    cloudLib: "Your Library",
+    waiting: "No saved NPCs yet.",
+    footer: "Game Master support tool."
+  }
+};
+
+// --- Dados de RPG ---
+const RACES = ["Human", "Elf", "Dwarf", "Halfling", "Dragonborn", "Tiefling", "Gnome", "Half-Orc", "Half-Elf"];
+const CLASSES = ["Fighter", "Wizard", "Rogue", "Cleric", "Bard", "Barbarian", "Paladin", "Ranger", "Sorcerer", "Druid", "Monk", "Warlock"];
+const ALIGNMENTS = ["Lawful Good", "Neutral Good", "Chaotic Good", "Lawful Neutral", "True Neutral", "Chaotic Neutral", "Lawful Evil", "Neutral Evil", "Chaotic Evil"];
+const NAMES = {
+  Elf: ["Thalia", "Eldrin", "Ariel", "Eärendil", "Galadriel"],
+  Dwarf: ["Thorin", "Gimli", "Dwalin", "Balin", "Bofur"],
+  Human: ["Alaric", "Elora", "Kaelen", "Rowan", "Silas"],
+  Default: ["Valerius", "Xander", "Morgath", "Sora", "Kael"]
+};
+
+// --- Firebase Init ---
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'forge-npc-web';
+
+const App = () => {
+  const [lang, setLang] = useState("PT-PT");
+  const [user, setUser] = useState(null);
+  const [npcs, setNpcs] = useState([]);
+  const [currentNpc, setCurrentNpc] = useState(null);
+  const [diceResult, setDiceResult] = useState(null);
+  const [isRolling, setIsRolling] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [showLangs, setShowLangs] = useState(false);
+
+  const t = TRANSLATIONS[lang];
+
+  // Auth e Persistência
+  useEffect(() => {
+    const startAuth = async () => {
+      if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+        await signInWithCustomToken(auth, __initial_auth_token);
+      } else {
+        await signInAnonymously(auth);
+      }
+    };
+    startAuth();
+    return onAuthStateChanged(auth, setUser);
+  }, []);
+
+  // Sync Firestore
+  useEffect(() => {
+    if (!user) return;
+    const q = collection(db, 'artifacts', appId, 'users', user.uid, 'npcs');
+    return onSnapshot(q, (snapshot) => {
+      setNpcs(snapshot.docs.map(d => ({ ...d.data(), id: d.id })));
+    }, (err) => console.error("Firestore Error:", err));
+  }, [user]);
+
+  useEffect(() => { if (!currentNpc) generateRandomNpc(); }, []);
+
+  const generateRandomNpc = () => {
+    const race = RACES[Math.floor(Math.random() * RACES.length)];
+    const nameList = NAMES[race] || NAMES.Default;
+    const newNpc = {
+      name: nameList[Math.floor(Math.random() * nameList.length)],
+      race,
+      class: CLASSES[Math.floor(Math.random() * CLASSES.length)],
+      alignment: ALIGNMENTS[Math.floor(Math.random() * ALIGNMENTS.length)],
+      stats: {
+        STR: Math.floor(Math.random() * 10) + 8,
+        DEX: Math.floor(Math.random() * 10) + 8,
+        CON: Math.floor(Math.random() * 10) + 8,
+        INT: Math.floor(Math.random() * 10) + 8,
+        WIS: Math.floor(Math.random() * 10) + 8,
+        CHA: Math.floor(Math.random() * 10) + 8,
+      },
+      notes: ""
+    };
+    setCurrentNpc(newNpc);
+  };
+
+  const saveToCloud = async () => {
+    if (!user || !currentNpc) return;
+    setIsSaving(true);
+    const id = currentNpc.id || Date.now().toString();
+    await setDoc(doc(db, 'artifacts', appId, 'users', user.uid, 'npcs', id), {
+      ...currentNpc,
+      id,
+      lastUpdated: new Date().toISOString()
+    });
+    setTimeout(() => setIsSaving(false), 600);
+  };
+
+  const deleteFromCloud = async (e, id) => {
+    e.stopPropagation();
+    if (!user) return;
+    await deleteDoc(doc(db, 'artifacts', appId, 'users', user.uid, 'npcs', id));
+    if (currentNpc?.id === id) generateRandomNpc();
+  };
+
+  const roll = (s) => {
+    setIsRolling(true);
+    setTimeout(() => {
+      setDiceResult({ s, r: Math.floor(Math.random() * s) + 1 });
+      setIsRolling(false);
+    }, 300);
+  };
+
+  const copyData = () => {
+    const txt = `${currentNpc.name} (${currentNpc.race} ${currentNpc.class})\nStats: STR ${currentNpc.stats.STR} | DEX ${currentNpc.stats.DEX}\nNotes: ${currentNpc.notes}`;
+    const el = document.createElement('textarea');
+    el.value = txt;
+    document.body.appendChild(el);
+    el.select();
+    document.execCommand('copy');
+    document.body.removeChild(el);
+    setCopyFeedback(true);
+    setTimeout(() => setCopyFeedback(false), 2000);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#0f172a] text-slate-200 font-sans selection:bg-indigo-500/30">
+      {/* Navbar Superior */}
+      <nav className="border-b border-slate-800 bg-slate-900/50 backdrop-blur-md sticky top-0 z-50">
+        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="bg-indigo-600 p-2 rounded-lg shadow-lg shadow-indigo-500/20">
+              <Shield size={24} className="text-white" />
+            </div>
+            <h1 className="text-xl font-black tracking-tighter bg-gradient-to-r from-white to-slate-400 bg-clip-text text-transparent hidden sm:block">
+              FORGE NPC
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-4">
+             <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-slate-500 bg-slate-800/50 px-3 py-1.5 rounded-full border border-slate-700">
+               <div className={`w-1.5 h-1.5 rounded-full ${user ? 'bg-green-500 animate-pulse' : 'bg-slate-600'}`}></div>
+               {user ? t.sync : t.connecting}
+             </div>
+             
+             <div className="relative">
+                <button onClick={() => setShowLangs(!showLangs)} className="p-2 hover:bg-slate-800 rounded-lg transition-colors">
+                  <Languages size={20} className="text-slate-400" />
+                </button>
+                {showLangs && (
+                  <div className="absolute right-0 mt-2 w-32 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl overflow-hidden py-1">
+                    {Object.keys(TRANSLATIONS).map(l => (
+                      <button key={l} onClick={() => { setLang(l); setShowLangs(false); }} className="w-full text-left px-4 py-2 text-xs hover:bg-indigo-600 font-bold uppercase">{l}</button>
+                    ))}
+                  </div>
+                )}
+             </div>
+          </div>
+        </div>
+      </nav>
+
+      <main className="max-w-6xl mx-auto p-4 md:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
+        
+        {/* Coluna Central: Editor */}
+        <div className="lg:col-span-8 space-y-6">
+          <div className="bg-slate-900/40 border border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl backdrop-blur-sm relative">
+            <div className="flex flex-col sm:flex-row justify-between gap-4 mb-8">
+              <h2 className="text-2xl font-bold flex items-center gap-3">
+                <UserPlus className="text-indigo-400" /> {t.charSheet}
+              </h2>
+              <div className="flex gap-2">
+                <button onClick={generateRandomNpc} className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-xl border border-slate-700 font-bold text-xs transition-all active:scale-95">
+                  <RefreshCw size={14} className={isRolling ? 'animate-spin' : ''} /> {t.newRandom}
+                </button>
+                <button onClick={saveToCloud} disabled={isSaving} className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2 rounded-xl font-bold text-xs transition-all active:scale-95 ${isSaving ? 'bg-green-600' : 'bg-indigo-600 hover:bg-indigo-500'}`}>
+                  {isSaving ? <CheckCircle2 size={14} /> : <Save size={14} />} {isSaving ? t.saved : t.saveNpc}
+                </button>
+              </div>
+            </div>
+
+            {currentNpc && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <div className="space-y-4">
+                  <div>
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5 block px-1">{t.name}</label>
+                    <input value={currentNpc.name} onChange={e => setCurrentNpc({...currentNpc, name: e.target.value})} className="w-full bg-slate-950/50 border border-slate-800 rounded-xl px-4 py-2.5 focus:ring-2 focus:ring-indigo-500/40 outline-none text-indigo-100 font-semibold" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5 block px-1">{t.race}</label>
+                      <select value={currentNpc.race} onChange={e => setCurrentNpc({...currentNpc, race: e.target.value})} className="w-full bg-slate-950/50 border border-slate-800 rounded-xl px-3 py-2.5 outline-none focus:ring-2 focus:ring-indigo-500/40 text-sm appearance-none">
+                        {RACES.map(r => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5 block px-1">{t.class}</label>
+                      <select value={currentNpc.class} onChange={e => setCurrentNpc({...currentNpc, class: e.target.value})} className="w-full bg-slate-950/50 border border-slate-800 rounded-xl px-3 py-2.5 outline-none focus:ring-2 focus:ring-indigo-500/40 text-sm appearance-none">
+                        {CLASSES.map(c => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5 block px-1">{t.alignment}</label>
+                    <select value={currentNpc.alignment} onChange={e => setCurrentNpc({...currentNpc, alignment: e.target.value})} className="w-full bg-slate-950/50 border border-slate-800 rounded-xl px-3 py-2.5 outline-none focus:ring-2 focus:ring-indigo-500/40 text-sm appearance-none">
+                      {ALIGNMENTS.map(a => <option key={a} value={a}>{a}</option>)}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="bg-slate-950/40 p-5 rounded-2xl border border-slate-800/60 grid grid-cols-3 gap-3">
+                  {Object.entries(currentNpc.stats).map(([s, v]) => (
+                    <div key={s} className="text-center group">
+                      <div className="text-[9px] font-black text-indigo-400/70 mb-1">{s}</div>
+                      <input type="number" value={v} onChange={e => {
+                        const val = parseInt(e.target.value) || 0;
+                        setCurrentNpc({...currentNpc, stats: {...currentNpc.stats, [s]: val}});
+                      }} className="w-full bg-slate-900 border border-slate-700 rounded-lg py-1.5 text-center font-bold text-lg focus:border-indigo-500 transition-colors" />
+                      <div className="text-[10px] text-slate-500 font-bold mt-1">
+                        {Math.floor((v-10)/2) >= 0 ? `+${Math.floor((v-10)/2)}` : Math.floor((v-10)/2)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="mt-8">
+              <div className="flex justify-between items-center mb-2 px-1">
+                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2"><BookOpen size={12} /> {t.notes}</label>
+                <button onClick={copyData} className="text-[10px] font-black uppercase text-indigo-400 hover:text-indigo-300 flex items-center gap-1 transition-colors">
+                  {copyFeedback ? <CheckCircle2 size={12} /> : <Copy size={12} />} {copyFeedback ? 'Copiado' : 'Copiar'}
+                </button>
+              </div>
+              <textarea value={currentNpc?.notes} onChange={e => setCurrentNpc({...currentNpc, notes: e.target.value})} placeholder={t.placeholderNotes} className="w-full h-32 bg-slate-950/50 border border-slate-800 rounded-2xl px-4 py-3 outline-none focus:ring-2 focus:ring-indigo-500/40 text-sm resize-none" />
+            </div>
+          </div>
+
+          <div className="bg-slate-900/40 border border-slate-800 rounded-3xl p-6 shadow-xl">
+            <h3 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-4 flex items-center gap-2">
+              <Dice5 size={14} className="text-indigo-400" /> {t.diceRoll}
+            </h3>
+            <div className="flex flex-wrap gap-3">
+              {[4, 6, 8, 10, 12, 20, 100].map(s => (
+                <button key={s} onClick={() => roll(s)} className="w-12 h-12 bg-slate-800 hover:bg-indigo-600 rounded-xl flex items-center justify-center font-black text-xs border border-slate-700 transition-all active:scale-90">
+                  D{s}
+                </button>
+              ))}
+              {diceResult && (
+                <div className={`flex items-center gap-3 px-4 bg-indigo-500/10 border border-indigo-500/30 rounded-xl ${isRolling ? 'opacity-50' : 'animate-in zoom-in-95'}`}>
+                  <span className="text-[10px] font-black uppercase text-indigo-400">D{diceResult.s}</span>
+                  <span className="text-2xl font-black">{isRolling ? '?' : diceResult.r}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Coluna Direita: Biblioteca Cloud */}
+        <div className="lg:col-span-4">
+          <div className="bg-slate-900/40 border border-slate-800 rounded-3xl p-6 shadow-2xl backdrop-blur-sm sticky top-24 max-h-[calc(100vh-120px)] flex flex-col">
+            <h3 className="text-sm font-black text-slate-500 uppercase tracking-widest mb-6 flex items-center gap-2">
+              <Swords size={16} className="text-indigo-400" /> {t.cloudLib}
+            </h3>
+            
+            <div className="flex-1 overflow-y-auto space-y-3 pr-2 scrollbar-thin">
+              {npcs.length === 0 ? (
+                <div className="text-center py-12 text-slate-600 text-xs italic opacity-50 px-4">
+                  <Cloud size={32} className="mx-auto mb-2" />
+                  {t.waiting}
+                </div>
+              ) : (
+                npcs.map(npc => (
+                  <div key={npc.id} onClick={() => setCurrentNpc(npc)} className={`p-4 rounded-2xl border transition-all cursor-pointer flex justify-between items-center group ${currentNpc?.id === npc.id ? 'bg-indigo-600/10 border-indigo-500/50 shadow-lg shadow-indigo-500/5' : 'bg-slate-950/40 border-slate-800 hover:border-slate-700'}`}>
+                    <div className="overflow-hidden">
+                      <div className="font-bold text-sm truncate">{npc.name}</div>
+                      <div className="text-[9px] font-black text-slate-500 uppercase tracking-tighter mt-0.5">{npc.race} • {npc.class}</div>
+                    </div>
+                    <button onClick={(e) => deleteFromCloud(e, npc.id)} className="p-2 text-slate-600 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all">
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <footer className="max-w-6xl mx-auto p-8 mt-12 border-t border-slate-900 text-center space-y-2">
+        <p className="text-[10px] font-black text-slate-600 uppercase tracking-[0.4em]">Forge NPC Cloud &copy; 2024</p>
+        <p className="text-xs text-slate-500 italic max-w-sm mx-auto opacity-60">{t.footer}</p>
+      </footer>
+
+      <style>{`
+        .scrollbar-thin::-webkit-scrollbar { width: 4px; }
+        .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+        .scrollbar-thin::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+        .scrollbar-thin::-webkit-scrollbar-thumb:hover { background: #6366f1; }
+        
+        input[type=number]::-webkit-inner-spin-button { display: none; }
+        select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2364748b'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E"); background-position: right 0.75rem center; background-repeat: no-repeat; background-size: 1rem; }
+      `}</style>
+    </div>
+  );
+};
+
+export default App;
